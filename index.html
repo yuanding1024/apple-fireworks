@@ -107,7 +107,8 @@
 
     /* ------------------------------------------------------------------ *
      *  平安夜 · 苹果烟花（视频参考版）
-     *  画面全部由 Canvas 2D 现场绘制，没有外部图片、字体或库。
+     *  画面全部由 Canvas 2D 现场绘制，音乐由 WebAudio 现场合成，
+     *  没有外部图片、字体、音频或库。
      *
      *  时间轴（秒）：
      *    0.04  苹果从右下角飞入，落到绿色背景中央（像参考视频开头）
@@ -174,6 +175,59 @@
       flow:   ['255,236,170', '255,248,220', '150,229,235', '160,185,255', '255,150,180', '255,252,235', '255,205,140', '190,245,210'],
       dust:   ['255,244,200', '255,225,165', '255,250,245', '180,235,240'],
       soft:   ['255,210,150', '150,220,230', '160,185,255', '255,150,180', '255,222,170', '190,235,210']
+    };
+
+    // 炸开时从苹果梗里跟着光带流出来的五处签名：
+    // 前四处各自落在一条带状烟花上并与烟花方向对齐；Lùù<Few0i 保持原来的位置不动。
+    const SIGNATURE = {
+      color: '255,238,140',            // 与烟花光带一致的明黄色
+      lines: [
+        {
+          chars: Array.from('llf'),
+          style: 'italic 600',
+          family: 'Georgia, "Times New Roman", "Songti SC", serif',
+          size: 1.00, gap: 0.46,
+          angleDeg: 198, radius: 0.51, aligned: true,
+          start: 0.16, stagger: 0.12, dur: 1.20,
+          rot0: [-0.45, 0.24, 0.48]
+        },
+        {
+          chars: Array.from('LLF'),
+          style: 'italic 600',
+          family: 'Georgia, "Times New Roman", "Songti SC", serif',
+          size: 0.90, gap: 0.34,
+          angleDeg: 342, radius: 0.48, aligned: true,
+          start: 0.30, stagger: 0.12, dur: 1.18,
+          rot0: [-0.45, 0.24, 0.48]
+        },
+        {
+          chars: Array.from('小乐乐'),
+          style: '600',
+          family: '"STKaiti", "KaiTi", "Kaiti SC", "Songti SC", "SimSun", serif',
+          size: 0.68, gap: 0.26,
+          angleDeg: 133, radius: 0.52, aligned: true, glow: true,
+          start: 0.48, stagger: 0.10, dur: 1.15,
+          rot0: [-0.32, 0.22, 0.36]
+        },
+        {
+          chars: Array.from('小乐乐'),
+          style: '600',
+          family: '"STKaiti", "KaiTi", "Kaiti SC", "Songti SC", "SimSun", serif',
+          size: 0.68, gap: 0.26,
+          angleDeg: 47, radius: 0.50, aligned: true, glow: true,
+          start: 0.64, stagger: 0.10, dur: 1.15,
+          rot0: [-0.30, 0.20, 0.34]
+        },
+        {
+          chars: Array.from('Lùù\u003cFew0i'),
+          style: 'italic 600',
+          family: 'Georgia, "Times New Roman", serif',
+          size: 0.58, gap: 0.10,
+          x: 0.45, y: 0.85, legacyBase: true,
+          start: 0.82, stagger: 0.062, dur: 1.00,
+          rot0: [0.30, -0.24, 0.26, -0.30, 0.22, -0.20, 0.24, -0.22, 0.28]
+        }
+      ]
     };
 
     /* ----------------------------- 基础环境 ----------------------------- */
@@ -1756,6 +1810,235 @@
       }
     }
 
+    // 炸开之后，签名依次从苹果梗窝里跟着光带流出来。
+    // 前四处各自落在一条带状烟花上，落位后连同文字一起完全停住；
+    // Lùù<Few0i 保持原来的位置和弧线轨迹不动。
+    function drawWordmark(t) {
+      const age = t - TL.burst;
+      if (age < 0) return;
+
+      const baseOld = clamp(Math.max(H * 0.11, W * 0.075), 48, 140);
+      const baseF = clamp(Math.min(baseOld, R1 * 0.22), 44, 100);
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // 先量好每一行的字宽、最终落点和倾斜方向
+      const layouts = SIGNATURE.lines.map((line, li) => {
+        let fs = (line.legacyBase ? baseOld : baseF) * line.size;
+        let font = `${line.style} ${fs}px ${line.family}`;
+        ctx.font = font;
+        let widths = line.chars.map(ch => ctx.measureText(ch).width);
+        let gap = fs * line.gap;
+        let total = widths.reduce((a, b) => a + b, 0) + gap * (line.chars.length - 1);
+        const maxWidth = W * 0.90;
+        if (total > maxWidth) {
+          const k = maxWidth / total;
+          fs *= k;
+          font = `${line.style} ${fs}px ${line.family}`;
+          ctx.font = font;
+          widths = line.chars.map(ch => ctx.measureText(ch).width);
+          gap *= k;
+          total = widths.reduce((a, b) => a + b, 0) + gap * (line.chars.length - 1);
+        }
+
+        const localCenters = [];
+        let cursor = -total / 2;
+        for (const w of widths) {
+          localCenters.push(cursor + w / 2);
+          cursor += w + gap;
+        }
+
+        let cx, cy, rotFinal = 0, rad = 0;
+        if (line.aligned) {
+          rad = line.angleDeg * Math.PI / 180;
+          const rr = R1 * line.radius;
+          cx = E1.x + Math.cos(rad) * rr;
+          cy = E1.y + Math.sin(rad) * rr;
+          // 文字的基线转到和这条带状烟花同一条直线上，同时保持正着可读
+          rotFinal = rad;
+          while (rotFinal > Math.PI / 2) rotFinal -= Math.PI;
+          while (rotFinal < -Math.PI / 2) rotFinal += Math.PI;
+        } else {
+          cx = clamp(W * line.x, total / 2 + W * 0.035, W - total / 2 - W * 0.035);
+          cy = H * line.y;
+          rotFinal = 0;
+        }
+
+        const cosR = Math.cos(rotFinal), sinR = Math.sin(rotFinal);
+        const targets = localCenters.map(dx => ({
+          x: cx + dx * cosR,
+          y: cy + dx * sinR
+        }));
+        return { line, li, fs, font, gap, total, targets, rotFinal, rad, aligned: !!line.aligned };
+      });
+
+      // 四条与文字对齐的带状烟花（Lùù<Few0i 不需要，保持不动）
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const grow = easeOutCubic(clamp(age / 0.42));
+      for (const lay of layouts) {
+        if (!lay.aligned) continue;
+        const dx = Math.cos(lay.rad), dy = Math.sin(lay.rad);
+        const startR = R1 * 0.03;
+        const endR = R1 * lay.line.radius + lay.total / 2 + lay.fs * 0.24;
+        const x0 = E1.x + dx * startR, y0 = E1.y + dy * startR;
+        const x1 = E1.x + dx * endR * grow, y1 = E1.y + dy * endR * grow;
+        const tw = 0.92 + 0.08 * Math.sin(t * 2.2 + lay.li * 1.3);
+        ctx.strokeStyle = `rgb(${SIGNATURE.color})`;
+        // 外层柔光
+        ctx.globalAlpha = 0.15 * grow * tw;
+        ctx.lineWidth = lay.fs * 0.16;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        // 主体亮条
+        ctx.globalAlpha = 0.72 * grow * tw;
+        ctx.lineWidth = Math.max(1, lay.fs * 0.048);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        // 中间细细的亮芯
+        ctx.globalAlpha = 0.30 * grow * tw;
+        ctx.strokeStyle = 'rgb(255,248,214)';
+        ctx.lineWidth = Math.max(0.6, lay.fs * 0.018);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      for (const lay of layouts) {
+        const line = lay.line;
+        const { fs, font, targets, rotFinal, aligned } = lay;
+
+        for (let i = 0; i < line.chars.length; i++) {
+          const local = age - (line.start + i * line.stagger);
+          if (local <= 0) continue;
+          const p = clamp(local / line.dur);
+          const e = p >= 1 ? 1 : easeOutCubic(p);
+          const target = targets[i];
+          const start = { x: E1.x, y: E1.y };
+          let ctrl;
+          if (aligned) {
+            // 直接沿着那条带状烟花的直线走
+            ctrl = { x: (start.x + target.x) / 2, y: (start.y + target.y) / 2 };
+          } else {
+            ctrl = {
+              x: E1.x + (target.x - E1.x) * 2.0 + (i - (line.chars.length - 1) / 2) * fs * 0.16,
+              y: E1.y + (target.y - E1.y) * 0.46
+            };
+          }
+          const pointAt = u => {
+            const v = 1 - u;
+            return {
+              x: v * v * start.x + 2 * v * u * ctrl.x + u * u * target.x,
+              y: v * v * start.y + 2 * v * u * ctrl.y + u * u * target.y
+            };
+          };
+          const traceTrail = (u0, u1, steps) => {
+            ctx.beginPath();
+            for (let k = 0; k <= steps; k++) {
+              const pt = pointAt(u0 + (u1 - u0) * (k / steps));
+              if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+            }
+          };
+
+          // 飞行中跟在字后面的亮尾迹
+          if (p < 1) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = `rgb(${SIGNATURE.color})`;
+            const head = e;
+            const tail = Math.max(0, e - 0.34);
+            ctx.globalAlpha = 0.28;
+            ctx.lineWidth = fs * 0.026;
+            traceTrail(0, head, 18);
+            ctx.stroke();
+            ctx.globalAlpha = 0.80 * (1 - 0.35 * p);
+            ctx.lineWidth = fs * (0.070 - 0.030 * p);
+            traceTrail(tail, head, 14);
+            ctx.stroke();
+            ctx.restore();
+          } else if (!aligned) {
+            // 只有 Lùù<Few0i 保留落位后的淡弧线；前四处有带状烟花本身，不再叠线
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = `rgb(${SIGNATURE.color})`;
+            ctx.globalAlpha = 0.07 + 0.04 * Math.sin(t * 1.7 + lay.li * 1.1 + i * 0.7);
+            ctx.lineWidth = fs * 0.026;
+            traceTrail(0, 1, 24);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // 字母本体：飞行时小幅摆转，落位后转到和烟花对齐的角度并完全停住
+          const pos = pointAt(e);
+          const alpha = p >= 1 ? 1 : smooth(clamp(p * 5));
+          const scale = p >= 1 ? 1 : 0.30 + 0.70 * easeOutCubic(clamp(p * 1.7));
+          const rotBase = line.rot0[i] === undefined ? ((i % 2 ? 1 : -1) * 0.30) : line.rot0[i];
+          const wobble = i === 1 ? -0.08 : 0.10;
+          const rot = p >= 1
+            ? rotFinal
+            : rotFinal + rotBase * (1 - e) + Math.sin(Math.PI * e) * wobble;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(pos.x, pos.y);
+          ctx.rotate(rot);
+          ctx.scale(scale, scale);
+          ctx.font = font;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = fs * 0.028;
+          ctx.strokeStyle = 'rgba(132,44,36,0.30)';
+          if (line.glow) {
+            // 小乐乐三个字单独发光：身后一团暖黄光晕，字面再罩一层柔和光
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, fs * 1.10);
+            halo.addColorStop(0, 'rgba(255,230,140,0.40)');
+            halo.addColorStop(0.42, 'rgba(255,216,108,0.16)');
+            halo.addColorStop(1, 'rgba(255,200,90,0)');
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(0, 0, fs * 1.10, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.fillStyle = 'rgba(255,214,112,0.34)';
+            ctx.shadowColor = 'rgba(255,196,72,0.95)';
+            ctx.shadowBlur = fs * 0.55;
+            ctx.fillText(line.chars[i], 0, 0);
+            ctx.restore();
+            ctx.lineWidth = fs * 0.046;
+            ctx.strokeStyle = 'rgba(112,32,30,0.42)';
+            ctx.strokeText(line.chars[i], 0, 0);
+            ctx.fillStyle = `rgb(${SIGNATURE.color})`;
+            ctx.fillText(line.chars[i], 0, 0);
+          } else {
+            // 一圈很淡的深玫红细描边，只负责把字从亮光里托出来
+            ctx.strokeText(line.chars[i], 0, 0);
+            ctx.fillStyle = `rgb(${SIGNATURE.color})`;
+            ctx.fillText(line.chars[i], 0, 0);
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
     function render() {
       if (!state) return;
       const t = state.t;
@@ -1792,6 +2075,7 @@
       if (t >= TL.burst) drawFireworksFront(t);
 
       ctx.restore();
+      if (t >= TL.burst) drawWordmark(t);
     }
 
     /* ----------------------------- 主循环与交互 ----------------------------- */
@@ -1808,6 +2092,7 @@
       if (isFreeze) return;
       resetAll(true);
       lastNow = performance.now();
+      restartMusic();
     }
 
     function loop(now) {
@@ -1825,6 +2110,422 @@
         update(Math.min(1 / 60, target - state.t));
         guard++;
       }
+    }
+
+    /* ----------------------------- 圣诞音乐（WebAudio 现场合成） ----------------------------- */
+    // 打着鼓点的快节奏 Jingle Bells；不用按钮，页面打开时直接尝试播放，
+    // 若被浏览器自动播放策略拦住，第一次点击 / 触摸 / 按键后会自动开始。
+
+    const MUSIC = { bpm: 144, gain: 0.32, loopBeats: 64 };
+    const MUSIC_BEAT = 60 / MUSIC.bpm;
+    const MUSIC_LOOP = MUSIC.loopBeats * MUSIC_BEAT;
+    const MUSIC_HZ = midiNote => 440 * Math.pow(2, (midiNote - 69) / 12);
+
+    const MUSIC_EVENTS = (() => {
+      const events = [];
+      const addBell = (beatPos, midiNote, beats) => {
+        events.push({ t: beatPos * MUSIC_BEAT, kind: 'bell', midi: midiNote, dur: beats * MUSIC_BEAT });
+      };
+
+      // Jingle Bells 主旋律（音乐盒高八度）
+      addBell(0, 76, 1); addBell(1, 76, 1); addBell(2, 76, 2);
+      addBell(4, 76, 1); addBell(5, 76, 1); addBell(6, 76, 2);
+      addBell(8, 76, 1); addBell(9, 79, 1); addBell(10, 72, 1); addBell(11, 74, 1);
+      addBell(12, 76, 4);
+      addBell(16, 77, 1); addBell(17, 77, 1); addBell(18, 77, 2);
+      addBell(20, 77, 1); addBell(21, 76, 1); addBell(22, 76, 2);
+      addBell(24, 76, 1); addBell(25, 74, 1); addBell(26, 74, 1); addBell(27, 76, 1);
+      addBell(28, 74, 2); addBell(30, 79, 2);
+
+      addBell(32, 76, 1); addBell(33, 76, 1); addBell(34, 76, 2);
+      addBell(36, 76, 1); addBell(37, 76, 1); addBell(38, 76, 2);
+      addBell(40, 76, 1); addBell(41, 79, 1); addBell(42, 72, 1); addBell(43, 74, 1);
+      addBell(44, 76, 4);
+      addBell(48, 77, 1); addBell(49, 77, 1); addBell(50, 77, 2);
+      addBell(52, 77, 1); addBell(53, 76, 1); addBell(54, 76, 2);
+      addBell(56, 79, 1); addBell(57, 79, 1); addBell(58, 77, 1); addBell(59, 74, 1);
+      addBell(60, 72, 4);
+
+      const CHORDS = {
+        C: { root: 36, notes: [60, 64, 67] },
+        F: { root: 41, notes: [53, 57, 60] },
+        G: { root: 43, notes: [55, 59, 62] }
+      };
+      const PROG = ['C', 'C', 'C', 'C', 'F', 'C', 'G', 'G', 'C', 'C', 'C', 'C', 'F', 'C', 'G', 'C'];
+      const bellAccents = [1.0, 0.42, 0.70, 0.45, 0.90, 0.42, 0.70, 0.45];
+      const bassOct = [0, 0, 12, 0, 7, 0, 12, 7];
+      const bassVel = [0.95, 0.78, 0.86, 0.78, 0.90, 0.78, 0.86, 0.82];
+
+      for (let bar = 0; bar < 16; bar++) {
+        const chord = CHORDS[PROG[bar]];
+        const barBeat = bar * 4;
+
+        // 底鼓：四拍 + 第 4 拍的后半拍
+        for (const kb of [0, 1, 2, 3, 3.5]) {
+          events.push({ t: (barBeat + kb) * MUSIC_BEAT, kind: 'kick', vel: kb === 0 ? 1.0 : 0.82 });
+        }
+        // 军鼓落在 2、4 拍
+        events.push({ t: (barBeat + 1) * MUSIC_BEAT, kind: 'snare', vel: 0.85 });
+        events.push({ t: (barBeat + 3) * MUSIC_BEAT, kind: 'snare', vel: 0.95 });
+        // 雪橇铃 8 分音符（节日铃的底色）
+        for (let e = 0; e < 8; e++) {
+          events.push({ t: (barBeat + e * 0.5) * MUSIC_BEAT, kind: 'sleigh', vel: 0.056 * bellAccents[e] });
+        }
+        // 切分和弦
+        for (const sb of [0.5, 1.5, 2.5, 3.5]) {
+          events.push({ t: (barBeat + sb) * MUSIC_BEAT, kind: 'stab', notes: chord.notes, vel: 0.024, dur: 0.30 * MUSIC_BEAT });
+        }
+        // 有弹性的 8 分音符贝斯
+        for (let e = 0; e < 8; e++) {
+          events.push({
+            t: (barBeat + e * 0.5) * MUSIC_BEAT,
+            kind: 'bass',
+            midi: chord.root + bassOct[e],
+            vel: 0.155 * bassVel[e],
+            dur: 0.42 * MUSIC_BEAT
+          });
+        }
+      }
+
+      events.push({ t: 0, kind: 'crash', vel: 0.10 });
+      events.push({ t: 32 * MUSIC_BEAT, kind: 'crash', vel: 0.085 });
+      // 第 8 / 16 小节最后一拍加军鼓过门
+      for (const fillBar of [7, 15]) {
+        for (let k = 0; k < 4; k++) {
+          events.push({
+            t: (fillBar * 4 + 3 + k * 0.25) * MUSIC_BEAT,
+            kind: 'snare',
+            vel: 0.30 + k * 0.15
+          });
+        }
+      }
+
+      events.sort((a, b) => a.t - b.t);
+      return events;
+    })();
+
+    const music = {
+      ac: null, master: null, noise: null, initialized: false, session: null
+    };
+
+    function ensureMusicGraph() {
+      if (music.initialized) return;
+      music.initialized = true;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try {
+        const ac = new AC();
+        const master = ac.createGain();
+        master.gain.value = MUSIC.gain;
+        if (ac.createDynamicsCompressor) {
+          const comp = ac.createDynamicsCompressor();
+          comp.threshold.value = -16;
+          comp.knee.value = 24;
+          comp.ratio.value = 4;
+          comp.attack.value = 0.004;
+          comp.release.value = 0.18;
+          master.connect(comp);
+          comp.connect(ac.destination);
+        } else {
+          master.connect(ac.destination);
+        }
+        // 1 秒白噪，鼓、雪橇铃、吊镲都从这里取
+        const n = Math.ceil(ac.sampleRate * 1.0);
+        const buf = ac.createBuffer(1, n, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        const fade = Math.floor(ac.sampleRate * 0.02);
+        for (let k = 0; k < n; k++) {
+          data[k] = (Math.random() * 2 - 1) * Math.min(1, (n - 1 - k) / fade);
+        }
+        music.ac = ac;
+        music.master = master;
+        music.noise = buf;
+        ac.addEventListener('statechange', () => {
+          if (music.ac && music.ac.state === 'running' && !music.session) startMusicSession();
+        });
+      } catch (err) {
+        music.ac = null;
+        music.master = null;
+      }
+    }
+
+    function musicBell(ac, bus, t, midiNote, vel, dur) {
+      const f = MUSIC_HZ(midiNote);
+      const decay = Math.max(0.22, Math.min(1.3, dur * 0.95));
+      const env = ac.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vel, t + 0.005);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      env.connect(bus);
+      const partials = [[0.5, 0.10], [1, 1], [2, 0.34], [3, 0.16], [4.02, 0.06]];
+      for (const [ratio, amp] of partials) {
+        const osc = ac.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = f * ratio;
+        const g = ac.createGain();
+        g.gain.value = amp;
+        osc.connect(g);
+        g.connect(env);
+        osc.start(t);
+        osc.stop(t + decay + 0.05);
+      }
+    }
+
+    function musicKick(ac, bus, t, vel) {
+      const osc = ac.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(155, t);
+      osc.frequency.exponentialRampToValueAtTime(48, t + 0.11);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vel, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t);
+      osc.stop(t + 0.3);
+      if (music.noise) {
+        const src = ac.createBufferSource();
+        src.buffer = music.noise;
+        const hp = ac.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 1500;
+        const ng = ac.createGain();
+        ng.gain.setValueAtTime(0.0001, t);
+        ng.gain.linearRampToValueAtTime(vel * 0.16, t + 0.002);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.025);
+        src.connect(hp);
+        hp.connect(ng);
+        ng.connect(bus);
+        src.start(t);
+        src.stop(t + 0.04);
+      }
+    }
+
+    function musicSnare(ac, bus, t, vel) {
+      if (music.noise) {
+        const src = ac.createBufferSource();
+        src.buffer = music.noise;
+        const bp = ac.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1800;
+        bp.Q.value = 0.8;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(vel, t + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(bus);
+        src.start(t);
+        src.stop(t + 0.2);
+      }
+      const osc = ac.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190, t);
+      osc.frequency.exponentialRampToValueAtTime(130, t + 0.07);
+      const og = ac.createGain();
+      og.gain.setValueAtTime(0.0001, t);
+      og.gain.linearRampToValueAtTime(vel * 0.32, t + 0.004);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+      osc.connect(og);
+      og.connect(bus);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    }
+
+    function musicStab(ac, bus, t, notes, vel, dur) {
+      const lp = ac.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2100, t);
+      lp.frequency.exponentialRampToValueAtTime(720, t + Math.max(0.1, dur * 1.4));
+      lp.Q.value = 1.1;
+      const env = ac.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vel, t + 0.007);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.1, dur * 1.9));
+      lp.connect(env);
+      env.connect(bus);
+      const end = t + Math.max(0.11, dur * 1.9) + 0.04;
+      for (const midiNote of notes) {
+        const osc = ac.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = MUSIC_HZ(midiNote);
+        osc.detune.value = (Math.random() * 6) - 3;
+        const g = ac.createGain();
+        g.gain.value = 0.4;
+        osc.connect(g);
+        g.connect(lp);
+        osc.start(t);
+        osc.stop(end);
+      }
+    }
+
+    function musicBass(ac, bus, t, midiNote, vel, dur) {
+      const osc = ac.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = MUSIC_HZ(midiNote);
+      const lp = ac.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 520;
+      lp.Q.value = 1.8;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vel, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.04);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(bus);
+      osc.start(t);
+      osc.stop(t + dur + 0.06);
+    }
+
+    function musicSleigh(ac, bus, t, vel) {
+      if (!music.noise) return;
+      const src = ac.createBufferSource();
+      src.buffer = music.noise;
+      const bp = ac.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 5000 + Math.random() * 1600;
+      bp.Q.value = 0.9;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vel, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(bus);
+      src.start(t);
+      src.stop(t + 0.12);
+    }
+
+    function musicCrash(ac, bus, t, vel) {
+      if (!music.noise) return;
+      const src = ac.createBufferSource();
+      src.buffer = music.noise;
+      const hp = ac.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3600;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vel, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(bus);
+      src.start(t);
+      src.stop(t + 0.95);
+    }
+
+    function scheduleMusicEvent(event, t, bus) {
+      const ac = music.ac;
+      if (!ac || !bus) return;
+      if (Math.abs(t - ac.currentTime) < 0.001) t = ac.currentTime + 0.001;
+      if (event.kind === 'bell') {
+        musicBell(ac, bus, t, event.midi, 0.40, event.dur);
+      } else if (event.kind === 'kick') {
+        musicKick(ac, bus, t, event.vel);
+      } else if (event.kind === 'snare') {
+        musicSnare(ac, bus, t, event.vel);
+      } else if (event.kind === 'stab') {
+        musicStab(ac, bus, t, event.notes, event.vel, event.dur);
+      } else if (event.kind === 'bass') {
+        musicBass(ac, bus, t, event.midi, event.vel, event.dur);
+      } else if (event.kind === 'sleigh') {
+        musicSleigh(ac, bus, t, event.vel);
+      } else if (event.kind === 'crash') {
+        musicCrash(ac, bus, t, event.vel);
+      }
+    }
+
+    function musicTick() {
+      const session = music.session;
+      const ac = music.ac;
+      if (!session || !ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      if (now - session.loopStart > MUSIC_LOOP + 1) {
+        session.loopStart = now + 0.15;
+        session.index = 0;
+      }
+      const horizon = now + 0.9;
+      let guard = 0;
+      while (guard++ < 280) {
+        if (session.index >= MUSIC_EVENTS.length) {
+          session.index = 0;
+          session.loopStart += MUSIC_LOOP;
+        }
+        const event = MUSIC_EVENTS[session.index];
+        const at = session.loopStart + event.t;
+        if (at > horizon) break;
+        if (at > now - 0.08) scheduleMusicEvent(event, at, session.bus);
+        session.index++;
+      }
+    }
+
+    function startMusicSession() {
+      const ac = music.ac;
+      if (!ac || ac.state !== 'running') return;
+      if (music.session) {
+        const old = music.session;
+        clearInterval(old.timer);
+        const oldBus = old.bus;
+        const now = ac.currentTime;
+        try {
+          oldBus.gain.cancelScheduledValues(now);
+          oldBus.gain.setTargetAtTime(0, now, 0.05);
+          setTimeout(() => {
+            try { oldBus.disconnect(); } catch (err) {}
+          }, 500);
+        } catch (err) {}
+      }
+      const bus = ac.createGain();
+      bus.gain.setValueAtTime(0.0001, ac.currentTime);
+      bus.gain.linearRampToValueAtTime(1, ac.currentTime + 0.18);
+      bus.connect(music.master);
+      const session = { bus, loopStart: ac.currentTime + 0.18, index: 0, timer: 0 };
+      music.session = session;
+      session.timer = setInterval(musicTick, 100);
+      musicTick();
+    }
+
+    function tryStartMusic() {
+      ensureMusicGraph();
+      const ac = music.ac;
+      if (!ac) return;
+      if (ac.state === 'running') {
+        if (!music.session) startMusicSession();
+        return;
+      }
+      try {
+        const p = ac.resume();
+        if (p && p.then) {
+          p.then(() => {
+            if (music.ac && music.ac.state === 'running' && !music.session) startMusicSession();
+          }).catch(() => {});
+        }
+      } catch (err) {}
+    }
+
+    function restartMusic() {
+      ensureMusicGraph();
+      const ac = music.ac;
+      if (!ac) return;
+      if (ac.state === 'running') {
+        startMusicSession();
+      } else {
+        tryStartMusic();
+      }
+    }
+
+    function initMusic() {
+      if (isFreeze) return;
+      // 不添加任何音乐按钮：直接尝试播放；若被浏览器自动播放策略拦住，
+      // 任意一次点击 / 触摸 / 按键都会把音乐带起来。
+      const kick = () => { tryStartMusic(); };
+      window.addEventListener('pointerdown', kick, { passive: true });
+      window.addEventListener('touchstart', kick, { passive: true });
+      window.addEventListener('keydown', kick, { passive: true });
+      tryStartMusic();
     }
 
     function bindEvents() {
@@ -1882,6 +2583,7 @@
     } else {
       lastNow = performance.now();
       requestAnimationFrame(loop);
+      initMusic();
     }
   })();
   </script>
